@@ -141,7 +141,10 @@ export default function ExamContainer({ exam, stream, onExamEnd }: ExamContainer
       {/* Security violation modal */}
       <SecurityModal
         violation={pendingViolation}
-        onCancel={() => setPendingViolation(null)}
+        onCancel={async () => {
+          setPendingViolation(null);
+          await enterFullscreen();
+          }}
         onContinueAndSubmit={async () => {
           setPendingViolation(null);
           await doSubmit();

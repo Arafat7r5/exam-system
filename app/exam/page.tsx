@@ -17,7 +17,7 @@ export default function ExamPage() {
 
   // Guard: must come through /preview
   useEffect(() => {
-    if (!stream) router.replace("/permission");
+    if (!stream) router.replace("/");
   }, [stream, router]);
 
   useEffect(() => {

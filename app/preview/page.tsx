@@ -1,19 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useStream } from "@/context/StreamContext";
 
 type CheckState = "checking" | "ok" | "failed";
 
-export default function PreviewPage() {
+export default function PreviewPage(){
   const router = useRouter();
   const { stream } = useStream();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [checkState, setCheckState] = useState<CheckState>("checking");
   const [videoOk, setVideoOk] = useState(false);
   const [audioOk, setAudioOk] = useState(false);
-  const [audioLevel, setAudioLevel] = useState(0); // 0–100
+  const [audioLevel, setAudioLevel] = useState(0);
   const animFrameRef = useRef<number>(0);
 
   // Redirect back if no stream in context
@@ -23,23 +23,27 @@ export default function PreviewPage() {
     }
   }, [stream, router]);
 
-  // Attach stream to video
-  useEffect(() => {
-    if (!stream || !videoRef.current) return;
+  // ── useLayoutEffect: attaches srcObject synchronously after DOM paint ──────
+  // This guarantees videoRef.current is always available regardless of whether
+  // stream was already in context before this page mounted (scenario 2 fix).
+  useLayoutEffect(() => {
     const video = videoRef.current;
-    video.srcObject = stream;
+    if (!video || !stream) return;
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+    }
     video.play().catch(() => {});
   }, [stream]);
 
-  // Check video track
+  // Check video track liveness
   useEffect(() => {
     if (!stream) return;
     const videoTrack = stream.getVideoTracks()[0];
-    if (videoTrack && videoTrack.readyState === "live" && videoTrack.enabled) {
-      setVideoOk(true);
-    } else {
-      setVideoOk(false);
-    }
+    setVideoOk(
+      !!videoTrack &&
+      videoTrack.readyState === "live" &&
+      videoTrack.enabled
+    );
   }, [stream]);
 
   // Audio level meter via Web Audio API
@@ -59,12 +63,12 @@ export default function PreviewPage() {
         const avg = data.reduce((a, b) => a + b, 0) / data.length;
         const level = Math.min(100, Math.round((avg / 128) * 100));
         setAudioLevel(level);
-        if (level > 2) setAudioOk(true); // detected sound
+        if (level > 2) setAudioOk(true);
         animFrameRef.current = requestAnimationFrame(tick);
       };
       animFrameRef.current = requestAnimationFrame(tick);
     } catch {
-      // AudioContext not supported
+      // AudioContext not supported — fall through to the 3s fallback below
     }
 
     return () => {
@@ -73,26 +77,22 @@ export default function PreviewPage() {
     };
   }, [stream]);
 
-  // Mark audio ok after 3s even without sound (mic is live, just silent)
+  // Fallback: if mic track is live but silent for 3s, mark audio ok anyway
   useEffect(() => {
     if (!stream) return;
     const audioTrack = stream.getAudioTracks()[0];
-    if (audioTrack && audioTrack.readyState === "live") {
-      const t = setTimeout(() => setAudioOk(true), 3000);
-      return () => clearTimeout(t);
-    }
+    if (!audioTrack || audioTrack.readyState !== "live") return;
+    const t = setTimeout(() => setAudioOk(true), 3000);
+    return () => clearTimeout(t);
   }, [stream]);
 
   // Overall check state
   useEffect(() => {
-    if (videoOk && audioOk) setCheckState("ok");
-    else setCheckState("checking");
+    setCheckState(videoOk && audioOk ? "ok" : "checking");
   }, [videoOk, audioOk]);
 
   const handleEnterExam = useCallback(() => {
-    if (checkState === "ok") {
-      router.push("/exam");
-    }
+    if (checkState === "ok") router.push("/exam");
   }, [checkState, router]);
 
   if (!stream) return null;
@@ -126,7 +126,7 @@ export default function PreviewPage() {
                   ? "bg-blue-600 text-white"
                   : "bg-gray-800 text-gray-500"
               }`}>
-                <span className={`w-4 h-4 rounded-full border flex items-center justify-center text-[10px] border-current`}>
+                <span className="w-4 h-4 rounded-full border flex items-center justify-center text-[10px] border-current">
                   {i === 0 ? "✓" : i + 1}
                 </span>
                 {label}
@@ -140,6 +140,7 @@ export default function PreviewPage() {
 
           {/* Camera preview */}
           <div className="relative bg-gray-950" style={{ aspectRatio: "16/9" }}>
+            {/* Always rendered — useLayoutEffect attaches srcObject before paint */}
             <video
               ref={videoRef}
               autoPlay
@@ -147,7 +148,6 @@ export default function PreviewPage() {
               playsInline
               className="w-full h-full object-cover"
             />
-            {/* Live badge */}
             <div className="absolute bottom-3 left-3 flex items-center gap-1.5 bg-black/60 rounded-full px-2.5 py-1">
               <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
               <span className="text-white text-xs font-medium">Live</span>
@@ -159,7 +159,7 @@ export default function PreviewPage() {
             {/* Device status rows */}
             <div className="space-y-3">
 
-              {/* Camera row */}
+              {/* Camera */}
               <div className="flex items-center gap-3 p-3 bg-gray-800 rounded-xl">
                 <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
                   videoOk ? "bg-emerald-600/20" : "bg-gray-700"
@@ -186,7 +186,7 @@ export default function PreviewPage() {
                 }
               </div>
 
-              {/* Microphone row */}
+              {/* Microphone */}
               <div className="flex items-center gap-3 p-3 bg-gray-800 rounded-xl">
                 <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
                   audioOk ? "bg-emerald-600/20" : "bg-gray-700"
@@ -199,15 +199,14 @@ export default function PreviewPage() {
                 </div>
                 <div className="flex-1 space-y-1.5">
                   <p className="text-white text-sm font-medium">Microphone</p>
-                  {/* Audio level bar */}
-                  <div className="h-1.5 bg-gray-700 rounded-full overflow-hidden w-full">
+                  <div className="h-1.5 bg-gray-700 rounded-full overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all duration-75 bg-emerald-500"
                       style={{ width: `${audioLevel}%` }}
                     />
                   </div>
                   <p className={`text-xs ${audioOk ? "text-emerald-400" : "text-gray-500"}`}>
-                    {audioOk ? "Working — speak to test" : "Waiting for audio signal…"}
+                    {audioOk ? "Working — speak to test level" : "Waiting for audio signal…"}
                   </p>
                 </div>
                 {audioOk
@@ -236,12 +235,12 @@ export default function PreviewPage() {
 
             {checkState === "ok" && (
               <p className="text-gray-500 text-xs text-center">
-                The exam will open in fullscreen. Switching tabs or exiting fullscreen will be flagged.
+                The exam opens in fullscreen. Switching tabs or exiting fullscreen will be flagged as a violation.
               </p>
             )}
+
           </div>
         </div>
-
       </div>
     </div>
   );

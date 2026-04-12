@@ -52,7 +52,7 @@ export default function PermissionPage() {
     router.push("/preview");
   }, [router]);
 
-  // On mount: check current permission state
+  // On mount: check current permission state via Permission API
   useEffect(() => {
     let cancelled = false;
 
@@ -77,21 +77,27 @@ export default function PermissionPage() {
         }
 
         if (cam.state === "granted" && mic.state === "granted") {
-          // Already granted — silently acquire stream, no prompt needed
+          // Already granted — silently acquire stream then auto-navigate
           await doRequest();
+          if (!cancelled) {
+            // Small delay so user sees the granted state before moving on
+            setTimeout(() => router.push("/preview"), 1000);
+          }
           return;
         }
 
-        // state === "prompt"
+        // state === "prompt" — user needs to click the button
         setUiState("idle");
       } catch {
-        // permissions.query not supported (e.g. Firefox) — just show the button
+        // permissions.query not supported (e.g. Firefox) — show the button
         if (!cancelled) setUiState("idle");
       }
     }
 
     checkPermissions();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
@@ -189,7 +195,7 @@ export default function PermissionPage() {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                   d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
               </svg>
-              {errorMsg}
+              <span>{errorMsg}</span>
             </div>
           )}
 
